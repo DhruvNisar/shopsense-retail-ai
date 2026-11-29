@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+node_modules/
+dist/
+data/
+tests/
+*.log
+*.tmp
+docs/
+PRIVATE_SETUP_NOTES.md
+TRANSFER_GUIDE.md
+RUN_GUIDE.md
+PROJECT_STATUS.md
