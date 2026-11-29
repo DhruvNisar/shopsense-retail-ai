@@ -48,8 +48,11 @@ async function apiJson(route: string, init: RequestInit = {}) {
 }
 
 function createCookieSession() {
-  let cookieHeader = '';
+  const jar = new Map<string, string>();
   return async (route: string, init: RequestInit = {}) => {
+    const cookieHeader = Array.from(jar.entries())
+      .map(([k, v]) => `${k}=${v}`)
+      .join('; ');
     const res = await fetch(`${baseUrl}${route}`, {
       ...init,
       headers: {
@@ -58,12 +61,24 @@ function createCookieSession() {
         ...(init.headers ?? {}),
       },
     });
-    const setCookie = res.headers.get('set-cookie');
-    if (setCookie) {
-      cookieHeader = setCookie.split(';')[0];
+    const setCookies =
+      typeof res.headers.getSetCookie === 'function'
+        ? res.headers.getSetCookie()
+        : res.headers.get('set-cookie')
+          ? [res.headers.get('set-cookie')!]
+          : [];
+    for (const raw of setCookies) {
+      const pair = raw.split(';')[0];
+      const eq = pair.indexOf('=');
+      if (eq > 0) {
+        const name = pair.slice(0, eq).trim();
+        const val = pair.slice(eq + 1).trim();
+        if (!val || raw.includes('Max-Age=0')) jar.delete(name);
+        else jar.set(name, val);
+      }
     }
     const body = await res.json();
-    return { res, body, setCookie };
+    return { res, body, setCookie: setCookies.join('; ') || null };
   };
 }
 
@@ -249,6 +264,14 @@ test('Shop passcode lock enforces 423 Locked -> 401 wrong PIN -> scrypt unlock -
   const lockRes = await client('/api/auth/lock', { method: 'POST' });
   assert.equal(lockRes.res.status, 200);
   assert.equal(lockRes.body.pinUnlocked, false);
+
+  const lockedWs = await client('/api/workspace?mode=fresh');
+  assert.equal(lockedWs.res.status, 200);
+  assert.equal(lockedWs.body.pinUnlocked, false);
+  assert.equal(lockedWs.body.products.length, 0);
+
+  const lockedTriage = await client('/api/triage?mode=fresh&useAi=false');
+  assert.equal(lockedTriage.res.status, 423);
 
   const blockedWrite = await client('/api/products?mode=fresh', {
     method: 'POST',

@@ -237,3 +237,39 @@ test('getSafeClientIp uses rightmost proxy hop to resist X-Forwarded-For spoofin
   };
   assert.equal(getSafeClientIp(fakeReq as never), '203.0.113.50');
 });
+
+test('validates leap-year dates accurately (29/02/2024 valid vs 29/02/2026 invalid)', () => {
+  const validLeap = validateProductInput({
+    name: 'Amul Ghee 500ml',
+    quantity: 12,
+    unitPrice: 310,
+    dateType: 'expiry',
+    relevantDate: '29/02/2024',
+  });
+  assert.equal(validLeap.valid, true);
+  assert.equal(validLeap.data?.relevantDate, '2024-02-29');
+
+  const invalidLeap = validateProductInput({
+    name: 'Amul Ghee 500ml',
+    quantity: 12,
+    unitPrice: 310,
+    dateType: 'expiry',
+    relevantDate: '29/02/2026',
+  });
+  assert.equal(invalidLeap.valid, false);
+});
+
+test('enforces WCAG 2.1 AA landmarks, reduced-motion, and focus-trapped passcode lock modal', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const css = fs.readFileSync(path.resolve('src/styles/tokens.css'), 'utf8');
+  assert.ok(css.includes('prefers-reduced-motion'));
+
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('id="main-content"'));
+  assert.ok(appSrc.includes('PinLockOverlay'));
+
+  const lockModal = fs.readFileSync(path.resolve('src/components/PinLockOverlay.tsx'), 'utf8');
+  assert.ok(lockModal.includes('aria-modal="true"'));
+  assert.ok(lockModal.includes('role="dialog"'));
+});

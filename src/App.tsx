@@ -1,14 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  BarChart3,
-  Boxes,
-  LayoutDashboard,
-  Megaphone,
-  Moon,
-  Settings,
-  Sparkles,
-  Sun,
-} from 'lucide-react';
+import { BarChart3, Boxes, LayoutDashboard, Megaphone, Settings, Sparkles } from 'lucide-react';
 import { getProductStatus, runDeterministicTriage } from '../shared/triage';
 import type {
   ActivityEntry,
@@ -19,10 +10,9 @@ import type {
   UiLanguage,
   WorkspaceMode,
 } from '../shared/types';
-import { ConfirmDialog } from './components/ConfirmDialog';
-import { ProductDetailModal } from './components/ProductDetailModal';
-import { ProductModal } from './components/ProductModal';
-import { ShopSenseLogo } from './components/ShopSenseLogo';
+import { AppModals, type ConfirmModalState, type ToastItem } from './components/AppModals';
+import { PinLockOverlay } from './components/PinLockOverlay';
+import { type NavTab, TopNavHeader } from './components/TopNavHeader';
 import { api } from './lib/api';
 import type { parseCsvText } from './lib/format';
 import { useDictionary } from './lib/i18n';
@@ -44,14 +34,6 @@ const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
 
-type NavTab = 'overview' | 'inventory' | 'intelligence' | 'promo' | 'reports' | 'settings';
-
-interface ToastItem {
-  id: number;
-  message: string;
-  type: 'success' | 'error';
-}
-
 const DEFAULT_SETTINGS: ShopSettings = {
   shopName: 'Annapurna Kirana & Daily Needs',
   locality: 'Indiranagar, Bengaluru',
@@ -61,19 +43,21 @@ const DEFAULT_SETTINGS: ShopSettings = {
   currency: 'INR',
 };
 
+/**
+ * Root ShopSense application orchestrator coordinating workspace persistence,
+ * passcode locking, deterministic + Gemini triage state, and lazy-loaded views.
+ */
 export function App() {
-  const [mode, setMode] = useState<WorkspaceMode>(() => {
-    const saved = localStorage.getItem('shopsense_mode');
-    return saved === 'fresh' ? 'fresh' : 'demo';
-  });
+  const [mode, setMode] = useState<WorkspaceMode>(() =>
+    localStorage.getItem('shopsense_mode') === 'fresh' ? 'fresh' : 'demo'
+  );
   const [uiLang, setUiLang] = useState<UiLanguage>(() => {
     const saved = localStorage.getItem('shopsense_lang');
     return saved === 'hi' || saved === 'mr' ? saved : 'en';
   });
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('shopsense_theme');
-    return saved === 'dark' ? 'dark' : 'light';
-  });
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    localStorage.getItem('shopsense_theme') === 'dark' ? 'dark' : 'light'
+  );
   const [demoPreset, setDemoPreset] = useState<'kirana' | 'bakery' | 'pharmacy'>('kirana');
   const [tab, setTab] = useState<NavTab>('overview');
 
@@ -87,36 +71,24 @@ export function App() {
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-
   const [aiTriage, setAiTriage] = useState<TriageResult | null>(null);
   const [loadingAi, setLoadingAi] = useState(false);
 
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
-
-  const [confirmState, setConfirmState] = useState<
-    | { kind: 'delete'; product: Product }
-    | { kind: 'resetDemo' }
-    | { kind: 'clearFresh' }
-    | null
-  >(null);
+  const [confirmState, setConfirmState] = useState<ConfirmModalState>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
-
-  const [promoTarget, setPromoTarget] = useState<{
-    type: 'product' | 'bundle';
-    id: string;
-  } | null>(null);
-
+  const [promoTarget, setPromoTarget] = useState<{ type: 'product' | 'bundle'; id: string } | null>(
+    null
+  );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const t = useDictionary(uiLang);
 
   const addToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     const id = Date.now() + Math.random();
     setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3600);
+    setTimeout(() => setToasts((prev) => prev.filter((item) => item.id !== id)), 3600);
   }, []);
 
   const loadWorkspace = useCallback(async (targetMode: WorkspaceMode) => {
@@ -160,27 +132,27 @@ export function App() {
     [products, settings]
   );
 
-  const effectiveTriage: TriageResult = useMemo(() => {
-    if (aiTriage) return aiTriage;
-    return {
-      ...deterministicTriage,
-      aiNarrative:
-        products.length === 0
-          ? 'Add products to your inventory to generate stock intelligence.'
-          : `${deterministicTriage.clearance.length} clearance item(s), ${deterministicTriage.restock.length} restock alert(s), and ${deterministicTriage.bundles.length} smart bundle(s) identified.`,
-      aiSource: 'fallback',
-      aiNote: geminiConfigured
-        ? 'Click "Refresh AI Insights" for live Gemini contextual commentary.'
-        : 'Showing deterministic ShopSense retail rules.',
-      generatedAt: new Date().toISOString(),
-    };
-  }, [aiTriage, deterministicTriage, products.length, geminiConfigured]);
+  const effectiveTriage: TriageResult = useMemo(
+    () =>
+      aiTriage ?? {
+        ...deterministicTriage,
+        aiNarrative:
+          products.length === 0
+            ? 'Add products to your inventory to generate stock intelligence.'
+            : `${deterministicTriage.clearance.length} clearance item(s), ${deterministicTriage.restock.length} restock alert(s), and ${deterministicTriage.bundles.length} smart bundle(s) identified.`,
+        aiSource: 'fallback',
+        aiNote: geminiConfigured
+          ? 'Click "Refresh AI Insights" for live Gemini contextual commentary.'
+          : 'Showing deterministic ShopSense retail rules.',
+        generatedAt: new Date().toISOString(),
+      },
+    [aiTriage, deterministicTriage, products.length, geminiConfigured]
+  );
 
   const refreshAiInsights = useCallback(async () => {
     setLoadingAi(true);
     try {
-      const res = await api.getTriage(mode, true);
-      setAiTriage(res);
+      setAiTriage(await api.getTriage(mode, true));
     } catch (err) {
       addToast((err as Error).message || 'Could not refresh AI insights.', 'error');
     } finally {
@@ -195,19 +167,18 @@ export function App() {
   }, [tab, aiTriage, products.length, loadingAi, refreshAiInsights]);
 
   const handleSaveProduct = async (input: ProductInput, existingId?: string) => {
-    if (existingId) {
-      const res = await api.updateProduct(mode, existingId, input);
-      setProducts((prev) => prev.map((p) => (p.id === existingId ? res.product : p)));
-      setActivities(res.activities);
-      setAiTriage(null);
-      addToast(`Updated ${res.product.name}`, 'success');
-    } else {
-      const res = await api.addProduct(mode, input);
-      setProducts((prev) => [res.product, ...prev]);
-      setActivities(res.activities);
-      setAiTriage(null);
-      addToast(`Added ${res.product.name} to inventory`, 'success');
-    }
+    const res = existingId
+      ? await api.updateProduct(mode, existingId, input)
+      : await api.addProduct(mode, input);
+    setProducts((prev) =>
+      existingId ? prev.map((p) => (p.id === existingId ? res.product : p)) : [res.product, ...prev]
+    );
+    setActivities(res.activities);
+    setAiTriage(null);
+    addToast(
+      existingId ? `Updated ${res.product.name}` : `Added ${res.product.name} to inventory`,
+      'success'
+    );
   };
 
   const handleAdjustStock = async (product: Product, delta: number) => {
@@ -216,11 +187,12 @@ export function App() {
       setProducts((prev) => prev.map((p) => (p.id === product.id ? res.product : p)));
       setActivities(res.activities);
       setAiTriage(null);
-      const label =
+      addToast(
         delta < 0
           ? `Sold ${Math.abs(delta)} unit(s) of ${res.product.name} (${res.product.quantity} left)`
-          : `Restocked +${delta} unit(s) of ${res.product.name} (${res.product.quantity} now)`;
-      addToast(label, 'success');
+          : `Restocked +${delta} unit(s) of ${res.product.name} (${res.product.quantity} now)`,
+        'success'
+      );
     } catch (err) {
       addToast((err as Error).message || 'Could not adjust stock.', 'error');
     }
@@ -299,41 +271,26 @@ export function App() {
     }
   };
 
-  const openPromoForProduct = (productId: string) => {
-    setPromoTarget({ type: 'product', id: productId });
-    setTab('promo');
-  };
-
-  const openPromoForBundle = (bundleId: string) => {
-    setPromoTarget({ type: 'bundle', id: bundleId });
-    setTab('promo');
-  };
-
   const urgentBadge =
     effectiveTriage.summary.urgentClearanceCount + effectiveTriage.summary.lowStockCount;
 
-  const navItems: Array<{ id: NavTab; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: 'overview', label: t.nav.overview, icon: <LayoutDashboard size={15} /> },
-    { id: 'inventory', label: t.nav.inventory, icon: <Boxes size={15} /> },
+  const navItems = [
+    { id: 'overview' as const, label: t.nav.overview, icon: <LayoutDashboard size={15} /> },
+    { id: 'inventory' as const, label: t.nav.inventory, icon: <Boxes size={15} /> },
     {
-      id: 'intelligence',
+      id: 'intelligence' as const,
       label: t.nav.intelligence,
       icon: <Sparkles size={15} />,
       badge: urgentBadge > 0 ? urgentBadge : undefined,
     },
-    { id: 'promo', label: t.nav.promo, icon: <Megaphone size={15} /> },
-    { id: 'reports', label: t.nav.reports, icon: <BarChart3 size={15} /> },
-    { id: 'settings', label: t.nav.settings, icon: <Settings size={15} /> },
+    { id: 'promo' as const, label: t.nav.promo, icon: <Megaphone size={15} /> },
+    { id: 'reports' as const, label: t.nav.reports, icon: <BarChart3 size={15} /> },
+    { id: 'settings' as const, label: t.nav.settings, icon: <Settings size={15} /> },
   ];
 
   const todayFormatted = new Date().toLocaleDateString(
     uiLang === 'hi' ? 'hi-IN' : uiLang === 'mr' ? 'mr-IN' : 'en-IN',
-    {
-      weekday: 'short',
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    }
+    { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }
   );
 
   return (
@@ -342,143 +299,32 @@ export function App() {
         {t.skipToContent}
       </a>
 
-      {/* Sticky Top Header Navigation */}
-      <header className="top-nav">
-        <div className="top-nav-inner">
-          <div className="brand-cluster">
-            <ShopSenseLogo size={40} />
-            <div>
-              <div className="brand-title">ShopSense</div>
-              <div className="brand-sub">{t.brandSub}</div>
-            </div>
-          </div>
-
-          <nav className="nav-pills" aria-label="Main navigation">
-            {navItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`nav-pill-btn ${tab === item.id ? 'active' : ''}`}
-                aria-current={tab === item.id ? 'page' : undefined}
-                onClick={() => setTab(item.id)}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-                {item.badge !== undefined && <span className="nav-count-badge">{item.badge}</span>}
-              </button>
-            ))}
-          </nav>
-
-          <div className="top-controls">
-            <div
-              className="segmented-control"
-              role="group"
-              aria-label="Display language switcher"
-            >
-              {(
-                [
-                  { code: 'en', label: 'EN' },
-                  { code: 'hi', label: 'हिं' },
-                  { code: 'mr', label: 'म' },
-                ] as const
-              ).map((langOpt) => (
-                <button
-                  key={langOpt.code}
-                  type="button"
-                  className={`seg-btn ${uiLang === langOpt.code ? 'active' : ''}`}
-                  onClick={() => setUiLang(langOpt.code)}
-                  aria-pressed={uiLang === langOpt.code}
-                >
-                  {langOpt.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="segmented-control" role="group" aria-label="Workspace mode switcher">
-              <button
-                type="button"
-                className={`seg-btn ${mode === 'demo' ? 'active-dark' : ''}`}
-                onClick={() => setMode('demo')}
-              >
-                {t.demoShop}
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${mode === 'fresh' ? 'active-dark' : ''}`}
-                onClick={() => setMode('fresh')}
-              >
-                {t.myShop}
-              </button>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              style={{ padding: '6px 9px' }}
-              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-              aria-label={t.themeToggleLabel}
-              title={t.themeToggleLabel}
-            >
-              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Store Identity & Context Strip */}
-      <div className="sub-strip">
-        <div className="sub-strip-inner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <strong style={{ color: 'var(--ink-primary)' }}>{settings.shopName}</strong>
-            <span style={{ color: 'var(--ink-muted)' }}>•</span>
-            <span style={{ color: 'var(--ink-secondary)' }}>{settings.locality}</span>
-            <span className={mode === 'demo' ? 'badge badge-amber' : 'badge badge-healthy'}>
-              {mode === 'demo' ? t.demoBadge : t.liveBadge}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span className="mono" style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
-              {todayFormatted}
-            </span>
-            {mode === 'demo' && (
-              <>
-                <div className="segmented-control" role="group" aria-label="Sample store preset switcher">
-                  {(
-                    [
-                      { id: 'kirana', label: t.presetKirana },
-                      { id: 'bakery', label: t.presetBakery },
-                      { id: 'pharmacy', label: t.presetPharmacy },
-                    ] as const
-                  ).map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={`seg-btn ${demoPreset === p.id ? 'active' : ''}`}
-                      onClick={() => void handleResetDemo(p.id)}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void handleResetDemo(demoPreset)}
-                >
-                  {t.resetDemo}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => setMode('fresh')}
-                >
-                  {t.startFreshShop}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+      <TopNavHeader
+        t={t}
+        tab={tab}
+        setTab={setTab}
+        navItems={navItems}
+        uiLang={uiLang}
+        setUiLang={setUiLang}
+        mode={mode}
+        setMode={setMode}
+        theme={theme}
+        toggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        pinProtected={pinProtected}
+        pinUnlocked={pinUnlocked}
+        onLockShop={async () => {
+          const res = await api.lockPin();
+          setPinProtected(res.pinProtected);
+          setPinUnlocked(res.pinUnlocked);
+          setProducts([]);
+          setActivities([]);
+          addToast('My Shop locked.', 'success');
+        }}
+        settings={settings}
+        todayFormatted={todayFormatted}
+        demoPreset={demoPreset}
+        onResetDemo={(p) => void handleResetDemo(p)}
+      />
 
       <main id="main-content" className="page-content">
         {loading ? (
@@ -497,6 +343,24 @@ export function App() {
               {t.retry}
             </button>
           </div>
+        ) : mode === 'fresh' && pinProtected && !pinUnlocked ? (
+          <PinLockOverlay
+            shopName={settings.shopName}
+            strings={t.settings}
+            onUnlock={async (pin) => {
+              try {
+                const res = await api.unlockPin(pin);
+                setPinProtected(res.pinProtected);
+                setPinUnlocked(res.pinUnlocked);
+                await loadWorkspace('fresh');
+                addToast('My Shop unlocked.', 'success');
+                return true;
+              } catch {
+                return false;
+              }
+            }}
+            onSwitchToDemo={() => setMode('demo')}
+          />
         ) : (
           <Suspense
             fallback={
@@ -515,9 +379,15 @@ export function App() {
                   setEditingProduct(null);
                   setProductModalOpen(true);
                 }}
-                onNavigate={(nextTab) => setTab(nextTab)}
-                onPromoteProduct={openPromoForProduct}
-                onPromoteBundle={openPromoForBundle}
+                onNavigate={setTab}
+                onPromoteProduct={(id) => {
+                  setPromoTarget({ type: 'product', id });
+                  setTab('promo');
+                }}
+                onPromoteBundle={(id) => {
+                  setPromoTarget({ type: 'bundle', id });
+                  setTab('promo');
+                }}
               />
             )}
 
@@ -536,7 +406,7 @@ export function App() {
                   setProductModalOpen(true);
                 }}
                 onDelete={(p) => setConfirmState({ kind: 'delete', product: p })}
-                onView={(p) => setViewingProduct(p)}
+                onView={setViewingProduct}
                 onAdjustStock={handleAdjustStock}
                 onImportCsv={handleImportCsv}
               />
@@ -549,8 +419,14 @@ export function App() {
                 triage={effectiveTriage}
                 loadingAi={loadingAi}
                 onRefreshAi={() => void refreshAiInsights()}
-                onPromoteProduct={openPromoForProduct}
-                onPromoteBundle={openPromoForBundle}
+                onPromoteProduct={(id) => {
+                  setPromoTarget({ type: 'product', id });
+                  setTab('promo');
+                }}
+                onPromoteBundle={(id) => {
+                  setPromoTarget({ type: 'bundle', id });
+                  setTab('promo');
+                }}
               />
             )}
 
@@ -620,81 +496,43 @@ export function App() {
         )}
       </main>
 
-      <ProductModal
-        isOpen={productModalOpen}
+      <AppModals
+        t={t}
+        settings={settings}
+        uiLang={uiLang}
+        productModalOpen={productModalOpen}
         editingProduct={editingProduct}
-        settings={settings}
-        uiLang={uiLang}
-        onClose={() => setProductModalOpen(false)}
-        onSave={handleSaveProduct}
-      />
-
-      <ProductDetailModal
-        product={viewingProduct}
-        status={viewingProduct ? getProductStatus(viewingProduct, settings) : null}
-        settings={settings}
-        uiLang={uiLang}
-        onClose={() => setViewingProduct(null)}
-        onEdit={(p) => {
+        viewingProduct={viewingProduct}
+        confirmState={confirmState}
+        confirmBusy={confirmBusy}
+        toasts={toasts}
+        onCloseProductModal={() => setProductModalOpen(false)}
+        onSaveProduct={handleSaveProduct}
+        onCloseViewingProduct={() => setViewingProduct(null)}
+        onEditViewingProduct={(p) => {
           setEditingProduct(p);
           setProductModalOpen(true);
         }}
-        onPromote={openPromoForProduct}
-      />
-
-      <ConfirmDialog
-        isOpen={confirmState !== null}
-        danger
-        busy={confirmBusy}
-        title={
-          confirmState?.kind === 'delete'
-            ? `${t.modals.deleteTitlePrefix} ${confirmState.product.name}?`
-            : confirmState?.kind === 'resetDemo'
-              ? t.modals.resetTitle
-              : t.modals.clearTitle
-        }
-        description={
-          confirmState?.kind === 'delete'
-            ? `${confirmState.product.name} (${confirmState.product.quantity} ${t.common.units})`
-            : confirmState?.kind === 'resetDemo'
-              ? t.modals.resetDesc
-              : t.modals.clearDesc
-        }
-        confirmLabel={
-          confirmState?.kind === 'delete'
-            ? t.modals.deleteBtn
-            : confirmState?.kind === 'resetDemo'
-              ? t.modals.resetBtn
-              : t.modals.clearBtn
-        }
-        cancelLabel={t.modals.keepItBtn}
-        onCancel={() => setConfirmState(null)}
-        onConfirm={async () => {
+        onPromoteProduct={(id) => {
+          setPromoTarget({ type: 'product', id });
+          setTab('promo');
+        }}
+        onCancelConfirm={() => setConfirmState(null)}
+        onConfirmAction={async () => {
           if (!confirmState) return;
           setConfirmBusy(true);
           try {
-            if (confirmState.kind === 'delete') {
-              await handleDeleteProduct(confirmState.product);
-            } else if (confirmState.kind === 'resetDemo') {
-              await handleResetDemo();
-            } else {
-              await handleClearFresh();
-            }
+            if (confirmState.kind === 'delete') await handleDeleteProduct(confirmState.product);
+            else if (confirmState.kind === 'resetDemo') await handleResetDemo();
+            else await handleClearFresh();
             setConfirmState(null);
           } finally {
             setConfirmBusy(false);
           }
         }}
       />
-
-      <div className="toast-stack" role="status" aria-live="polite">
-        {toasts.map((toast) => (
-          <div key={toast.id} className={`toast ${toast.type}`}>
-            {toast.message}
-          </div>
-        ))}
-      </div>
     </div>
   );
 }
+
 export default App;

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 
 const SESSION_COOKIE_NAME = 'shopsense_sid';
+const UNLOCK_COOKIE_NAME = 'shopsense_unlock';
+const UNLOCK_TTL_SECONDS = 15 * 60;
 
 const runtimeSecret =
   process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
@@ -58,11 +60,55 @@ export function resolveOrIssueSessionId(req: Request, res: Response): string {
   const sid = `ss-${crypto.randomBytes(16).toString('base64url')}`;
   const signed = createSignedSessionToken(sid);
   const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  res.setHeader(
+  res.append(
     'Set-Cookie',
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(signed)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secureFlag}`
   );
   return sid;
+}
+
+export function setPinUnlockCookie(res: Response, sessionId: string): void {
+  const exp = Date.now() + UNLOCK_TTL_SECONDS * 1000;
+  const payload = `${sessionId}.${exp}`;
+  const signed = `${payload}.${signValue(payload)}`;
+  const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.append(
+    'Set-Cookie',
+    `${UNLOCK_COOKIE_NAME}=${encodeURIComponent(signed)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${UNLOCK_TTL_SECONDS}${secureFlag}`
+  );
+}
+
+export function clearPinUnlockCookie(res: Response): void {
+  const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.append(
+    'Set-Cookie',
+    `${UNLOCK_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`
+  );
+}
+
+export function isPinUnlockCookieValid(req: Request, sessionId: string): boolean {
+  const cookies = parseCookies(req.headers.cookie);
+  const token = cookies[UNLOCK_COOKIE_NAME];
+  if (!token) return false;
+
+  const lastDot = token.lastIndexOf('.');
+  if (lastDot <= 0) return false;
+  const payload = token.slice(0, lastDot);
+  const sig = token.slice(lastDot + 1);
+
+  const firstDot = payload.indexOf('.');
+  if (firstDot <= 0) return false;
+  const tokenSessionId = payload.slice(0, firstDot);
+  const exp = Number(payload.slice(firstDot + 1));
+  if (tokenSessionId !== sessionId || !Number.isFinite(exp) || exp < Date.now()) {
+    return false;
+  }
+
+  const expected = signValue(payload);
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
 export function hashPin(pin: string): string {
